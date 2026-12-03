@@ -79,9 +79,11 @@ const screens = {
 };
 
 let state = {
-  loggedIn:false,
-  role:"student",
-  screen:"login"
+  loggedIn: false,
+  role: "student",
+  screen: "login",
+  user: null,
+  studentProfile: null
 };
 
 function esc(v){
@@ -115,10 +117,7 @@ function shell(content){
       ${nav()}
       <main class="main-area">
         <header class="topbar">
-          <span class="user-menu">${esc(state.role==="student"?"Nguyen A":
-            state.role==="lecturer"?"Lecturer B":
-            state.role==="registrar"?"Registrar C":
-            state.role==="auditor"?"Security D":"Admin E")} ▾</span>
+          <span class="user-menu">${esc(state.user?.fullName || "User")} ▾</span>
         </header>
         <section class="content">${content}</section>
       </main>
@@ -126,64 +125,300 @@ function shell(content){
   `;
 }
 
-function go(screen, role=state.role){
-  state.role=role;
-  state.screen=screen;
-  state.loggedIn = screen !== "login";
+
+async function go(screen) {
+
+  // Handle logout and revoke server-side session
+  if (screen === "login") {
+
+    if (state.loggedIn) {
+      try {
+        const response = await fetch(
+          "http://127.0.0.1:5049/api/Auth/logout",
+          {
+            method: "POST",
+            credentials: "include"
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error("Server logout failed.");
+        }
+
+      } catch (error) {
+        console.error("Logout error:", error);
+
+        alert(
+          "Could not confirm server logout. " +
+          "Please check your connection and try again."
+        );
+
+        return;
+      }
+    }
+
+    // Clear local authentication state after successful logout
+    state.loggedIn = false;
+    state.user = null;
+    state.studentProfile = null;
+    state.screen = "login";
+
+    render();
+    return;
+  }
+
+
+  // Check authentication
+  if (!state.loggedIn) {
+    state.screen = "401";
+    render();
+    return;
+  }
+
+  // Allow Student to access their own edit profile screen
+  if (screen === "student-edit" && state.role === "student") {
+    state.screen = screen;
+    render();
+    return;
+  }
+
+  // Check whether the requested screen exists
+  const allScreens = Object.values(screens)
+    .flatMap(role => role.menu.map(item => item[0]));
+
+  if (!allScreens.includes(screen)) {
+    state.screen = "404";
+    render();
+    return;
+  }
+
+  // Check role-based permission
+  const allowedScreens = screens[state.role].menu
+    .map(item => item[0]);
+
+  if (!allowedScreens.includes(screen)) {
+    state.screen = "403";
+    render();
+    return;
+  }
+
+  // Navigate to authorized screen
+  state.screen = screen;
   render();
 }
 
-function switchRole(role){
-  state.role=role;
-  state.screen="dashboard";
-  state.loggedIn=true;
-  render();
+
+async function login(event) {
+  event.preventDefault();
+
+  const username = document.getElementById("username").value.trim();
+  const password = document.getElementById("password").value;
+  const errorElement = document.getElementById("loginError");
+
+  errorElement.textContent = "";
+
+  if (!username || !password) {
+    errorElement.textContent = "Please enter username and password.";
+    return;
+  }
+
+  try {
+    const response = await fetch("http://127.0.0.1:5049/api/Auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      credentials: "include",
+      body: JSON.stringify({
+        username: username,
+        password: password
+      })
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      errorElement.textContent =
+        result.message || "Invalid username or password.";
+      return;
+    }
+
+    const roleMap = {
+      "Student": "student",
+      "Lecturer": "lecturer",
+      "Registrar": "registrar",
+      "Security Auditor": "auditor",
+      "System Administrator": "admin"
+    };
+
+    const userRole = result.roles?.[0];
+    const mappedRole = roleMap[userRole];
+
+    if (!mappedRole) {
+      errorElement.textContent = "Your account has no valid role.";
+      return;
+    }
+
+    state.loggedIn = true;
+    state.role = mappedRole;
+    state.user = {
+      userId: result.userId,
+      username: result.username,
+      fullName: result.fullName,
+      email: result.email,
+      roles: result.roles
+    };
+    state.screen = "dashboard";
+    render();
+
+    // Load student profile in the background
+    if (mappedRole === "student") {
+      loadStudentProfile().then(() => {
+        if (
+          state.loggedIn &&
+          state.role === "student" &&
+          ["student-profile", "student-edit"].includes(state.screen)
+        ) {
+          render();
+        }
+      });
+    }
+
+  } catch (error) {
+    errorElement.textContent =
+      "Cannot connect to the server. Please try again.";
+
+    console.error("Login error:", error);
+  }
 }
 
-function login(){
-  state.loggedIn=true;
-  state.role=document.getElementById("demoRole").value;
-  state.screen="dashboard";
-  render();
+async function loadStudentProfile() {
+  try {
+    const response = await fetch(
+      "http://127.0.0.1:5049/api/Students/me",
+      {
+        method: "GET",
+        credentials: "include"
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Cannot load student profile.");
+    }
+
+    const result = await response.json();
+
+    state.studentProfile = result.data;
+
+  } catch (error) {
+    console.error("Load student profile error:", error);
+    state.studentProfile = null;
+  }
 }
 
 function render(){
-  if(state.screen==="login"){ app.innerHTML=loginPage(); return; }
-  if(state.screen==="401") { app.innerHTML=errorPage("401","Unauthorized","Please log in to continue.","Go to Login","login"); return; }
-  if(state.screen==="403") { app.innerHTML=shell(errorPageInner("403","Forbidden","You do not have permission to perform this action.","Back to Dashboard","dashboard")); return; }
-  if(state.screen==="404") { app.innerHTML=shell(errorPageInner("404","Not Found","The requested resource was not found.","Back to Dashboard","dashboard")); return; }
-  if(state.screen==="validation") { app.innerHTML=shell(validationPage()); return; }
-  app.innerHTML=shell(screenContent());
+  if(state.screen === "login"){
+    app.innerHTML = loginPage();
+
+    const loginForm = document.getElementById("loginForm");
+    loginForm.addEventListener("submit", login);
+
+    return;
+  }
+
+  if(state.screen === "401") {
+    app.innerHTML = errorPage(
+      "401",
+      "Unauthorized",
+      "Please log in to continue.",
+      "Go to Login",
+      "login"
+    );
+    return;
+  }
+
+  if(state.screen === "403") {
+    app.innerHTML = shell(
+      errorPageInner(
+        "403",
+        "Forbidden",
+        "You do not have permission to perform this action.",
+        "Back to Dashboard",
+        "dashboard"
+      )
+    );
+    return;
+  }
+
+  if(state.screen === "404") {
+    app.innerHTML = shell(
+      errorPageInner(
+        "404",
+        "Not Found",
+        "The requested resource was not found.",
+        "Back to Dashboard",
+        "dashboard"
+      )
+    );
+    return;
+  }
+
+  if(state.screen === "validation") {
+    app.innerHTML = shell(validationPage());
+    return;
+  }
+
+  app.innerHTML = shell(screenContent());
 }
+
 
 function loginPage(){
   return `
   <div class="login-page">
     <div class="login-card">
       <div class="login-title">University Records System</div>
-      <div class="mb-3">
-        <label class="form-label">Username</label>
-        <input class="form-control" placeholder="Enter username">
+
+      <form id="loginForm">
+        <div class="mb-3">
+          <label class="form-label" for="username">Username</label>
+          <input
+            id="username"
+            name="username"
+            type="text"
+            class="form-control"
+            placeholder="Enter username"
+            autocomplete="username"
+            required
+          >
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="password">Password</label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            class="form-control"
+            placeholder="Enter password"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+
+        <div id="loginError" class="text-danger small mb-3"></div>
+
+        <button type="submit" class="btn btn-primary w-100">
+          Login
+        </button>
+      </form>
+
+      <div class="small-muted text-center mt-3">
+        University Records System
       </div>
-      <div class="mb-3">
-        <label class="form-label">Password</label>
-        <input type="password" class="form-control" placeholder="Enter password">
-      </div>
-      <div class="mb-3">
-        <label class="form-label">Demo role</label>
-        <select id="demoRole" class="form-select">
-          <option value="student">Student</option>
-          <option value="lecturer">Lecturer</option>
-          <option value="registrar">Registrar</option>
-          <option value="auditor">Security Auditor</option>
-          <option value="admin">System Administrator</option>
-        </select>
-      </div>
-      ${button("Login","btn btn-primary w-100","login()")}
-      <div class="small-muted text-center mt-3">Frontend demonstration only</div>
     </div>
   </div>`;
 }
+
 
 function dashboard(){
   const blocks = {
@@ -207,10 +442,7 @@ function dashboard(){
   return `
     <div class="page-title">Dashboard</div>
     <div class="card-clean p-4 mb-4">
-      <h5 class="mb-1">Welcome, ${state.role==="student"?"Nguyen A":
-        state.role==="lecturer"?"Lecturer B":
-        state.role==="registrar"?"Registrar C":
-        state.role==="auditor"?"Security D":"Admin E"}</h5>
+      <h5 class="mb-1">Welcome, ${esc(state.user?.fullName || "User")}</h5>
       <div class="small-muted">Choose an option from the menu.</div>
     </div>
     <div class="row g-3">
@@ -224,32 +456,274 @@ function dashboard(){
   `;
 }
 
-function studentProfile(edit=false){
-  if(edit) return `
-    <div class="page-title">Edit Contact Information</div>
-    <div class="card-clean p-4">
-      ${field("Email","nguyena@university.edu.vn")}
-      ${field("Phone","0987654321")}
-      ${field("Address","123 Vo Van Ngan St.")}
-      <div class="text-end mt-3">${button("Cancel","btn btn-light-border me-2","go('student-profile')")}${button("Save")}</div>
-    </div>`;
+
+
+
+function studentProfile(edit = false) {
+  const profile = state.studentProfile || {};
+
+  const fullName = state.user?.fullName || "N/A";
+  const email = state.user?.email || "N/A";
+  const studentCode = profile.student_code || "N/A";
+  const phone = profile.phone || "";
+  const address = profile.address || "";
+
+  if (edit) {
+    return `
+      <div class="page-title">Edit Contact Information</div>
+      <div class="card-clean p-4">
+
+        <div class="mb-3">
+          <label class="form-label">Current Email</label>
+          <input
+            class="form-control"
+            value="${esc(email)}"
+            disabled>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">New Email</label>
+          <input
+            id="newEmail"
+            type="email"
+            class="form-control"
+            placeholder="Enter your new email">
+        </div>
+
+        <div class="mb-3">
+          <button
+            type="button"
+            class="btn btn-outline-primary"
+            onclick="requestEmailChange()">
+            Send OTP
+          </button>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">Verification Code</label>
+          <input
+            id="emailOtp"
+            type="text"
+            class="form-control"
+            placeholder="Enter 6-digit OTP"
+            maxlength="6"
+            inputmode="numeric">
+        </div>
+
+        <div class="mb-3">
+          <button
+            type="button"
+            class="btn btn-success"
+            onclick="verifyEmailChange()">
+            Verify & Update Email
+          </button>
+        </div>
+
+        <hr>
+
+        <div class="mb-3">
+          <label class="form-label">Phone</label>
+          <input
+            id="editPhone"
+            class="form-control"
+            value="${esc(phone)}"
+            maxlength="20">
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">Address</label>
+          <input
+            id="editAddress"
+            class="form-control"
+            value="${esc(address)}"
+            maxlength="255">
+        </div>
+
+        <div class="text-end mt-3">
+          ${button("Cancel", "btn btn-light-border me-2", "go('student-profile')")}
+          ${button("Save Contact Information", "btn btn-primary", "saveStudentProfile()")}
+        </div>
+
+      </div>`;
+  }
+
   return `
     <div class="page-title">My Profile</div>
     <div class="card-clean p-4">
-      ${detail("Student ID","20260001")}
-      ${detail("Full Name","Nguyen A")}
-      ${detail("Email","nguyena@university.edu.vn")}
-      ${detail("Phone","0987654321")}
-      ${detail("Address","123 Vo Van Ngan St.")}
-      <div class="text-end mt-3">${button("Edit Contact Information","btn btn-primary","go('student-edit')")}</div>
+      ${detail("Student ID", studentCode)}
+      ${detail("Full Name", fullName)}
+      ${detail("Email", email)}
+      ${detail("Phone", phone)}
+      ${detail("Address", address)}
+
+      <div class="text-end mt-3">
+        ${button(
+          "Edit Contact Information",
+          "btn btn-primary",
+          "go('student-edit')"
+        )}
+      </div>
     </div>`;
 }
 
-function field(label,value=""){
- return `<div class="mb-3"><label class="form-label">${label}</label><input class="form-control" value="${esc(value)}"></div>`;
+
+
+async function saveStudentProfile() {
+  const phone = document.getElementById("editPhone").value.trim();
+  const address = document.getElementById("editAddress").value.trim();
+
+  if (phone.length > 20 || address.length > 255) {
+    alert("Phone or address exceeds the allowed length.");
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      "http://127.0.0.1:5049/api/Students/me",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          phone: phone,
+          address: address
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      alert(result.message || "Failed to update profile.");
+      return;
+    }
+
+    state.studentProfile = result.data;
+
+    alert("Profile updated successfully!");
+
+    go("student-profile");
+
+  } catch (error) {
+    console.error("Update profile error:", error);
+    alert("Cannot connect to the server.");
+  }
 }
-function detail(label,value){
- return `<div class="row py-2 border-bottom"><div class="col-sm-3 fw-semibold">${label}</div><div class="col-sm-9">${esc(value)}</div></div>`;
+
+
+async function requestEmailChange() {
+  const newEmail = document
+    .getElementById("newEmail")
+    .value.trim();
+
+  if (!newEmail) {
+    alert("Please enter your new email.");
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      "http://127.0.0.1:5049/api/EmailChange/request",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          newEmail: newEmail
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      alert(result.message || "Failed to send OTP.");
+      return;
+    }
+
+    alert("OTP has been sent to your new email.");
+
+  } catch (error) {
+    console.error("Request email change error:", error);
+    alert("Cannot connect to the server.");
+  }
+}
+
+
+async function verifyEmailChange() {
+  const newEmail = document
+    .getElementById("newEmail")
+    .value.trim();
+
+  const otp = document
+    .getElementById("emailOtp")
+    .value.trim();
+
+  if (!newEmail) {
+    alert("Please enter your new email.");
+    return;
+  }
+
+  if (!/^\d{6}$/.test(otp)) {
+    alert("OTP must contain exactly 6 digits.");
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      "http://127.0.0.1:5049/api/EmailChange/verify",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          newEmail: newEmail,
+          otp: otp
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      alert(result.message || "Email verification failed.");
+      return;
+    }
+
+    // Update the current user information.
+    state.user.email = result.email;
+
+    alert("Email updated successfully!");
+
+    go("student-profile");
+
+  } catch (error) {
+    console.error("Verify email error:", error);
+    alert("Cannot connect to the server.");
+  }
+}
+
+
+function field(label, value = ""){
+  return `
+    <div class="mb-3">
+      <label class="form-label">${esc(label)}</label>
+      <input class="form-control" value="${esc(value)}">
+    </div>`;
+}
+
+function detail(label, value){
+  return `
+    <div class="row py-2 border-bottom">
+      <div class="col-sm-3 fw-semibold">${esc(label)}</div>
+      <div class="col-sm-9">${esc(value)}</div>
+    </div>`;
 }
 function table(headers,rows){
  return `<div class="table-responsive"><table class="table">
@@ -498,7 +972,6 @@ function screenContent(){
 
 window.go=go;
 window.login=login;
-window.switchRole=switchRole;
 window.render=render;
 
 // Initial render

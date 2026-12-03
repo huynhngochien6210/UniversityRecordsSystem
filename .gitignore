@@ -1,0 +1,19 @@
+# .NET build files
+**/bin/
+**/obj/
+**/.vs/
+*.user
+*.suo
+
+# Development configuration and secrets
+**/appsettings.Development.json
+**/secrets.json
+**/.env
+**/.env.*
+
+# PasswordTool generated files
+PasswordTool/bin/
+PasswordTool/obj/
+
+# IDE files
+.vscode/
