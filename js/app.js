@@ -86,10 +86,10 @@ function button(text, cls = "btn btn-primary", action = "") {
   return `
     <button
       type="button"
-      class="${cls}"
-      ${action ? `onclick="${action}"` : ""}
+      class="${esc(cls)}"
+      ${action ? `onclick="${esc(action)}"` : ""}
     >
-      ${text}
+      ${esc(text)}
     </button>
   `;
 }
@@ -186,7 +186,7 @@ function table(headers, rows) {
         <tbody>
           ${rows.map(row => `
             <tr>
-              ${row.map(cell => `<td>${cell}</td>`).join("")}
+              ${row.map(cell => `<td>${esc(cell)}</td>`).join("")}
             </tr>
           `).join("")}
         </tbody>
@@ -593,7 +593,77 @@ async function verifyEmailChange() {
 // ==========================================
 // 6. RENDER
 // ==========================================
+async function restoreSession() {
+  try {
+    const response = await fetch(
+      "http://127.0.0.1:5049/api/Auth/me",
+      {
+        method: "GET",
+        credentials: "include"
+      }
+    );
 
+    if (!response.ok) {
+      state.loggedIn = false;
+      state.user = null;
+      state.studentProfile = null;
+      state.screen = "login";
+      render();
+      return;
+    }
+
+    const result = await response.json();
+
+    const roleMap = {
+      "Student": "student",
+      "Lecturer": "lecturer",
+      "Registrar": "registrar",
+      "Security Auditor": "auditor",
+      "System Administrator": "admin"
+    };
+
+    const userRole = result.roles?.[0];
+    const mappedRole = roleMap[userRole];
+
+    if (!mappedRole) {
+      state.loggedIn = false;
+      state.user = null;
+      state.studentProfile = null;
+      state.screen = "login";
+      render();
+      return;
+    }
+
+    state.loggedIn = true;
+    state.role = mappedRole;
+
+    state.user = {
+      userId: result.userId,
+      username: result.username,
+      fullName: result.fullName || result.username,
+      email: result.email,
+      roles: result.roles
+    };
+
+    state.screen = "dashboard";
+
+    if (mappedRole === "student") {
+      await loadStudentProfile();
+    }
+
+    render();
+
+  } catch (error) {
+    console.error("Restore session error:", error);
+
+    state.loggedIn = false;
+    state.user = null;
+    state.studentProfile = null;
+    state.screen = "login";
+
+    render();
+  }
+}
 function render() {
 
   if (state.screen === "login") {
@@ -1731,4 +1801,4 @@ window.verifyEmailChange = verifyEmailChange;
 // 20. INITIALIZE APPLICATION
 // ==========================================
 
-render();
+restoreSession();
