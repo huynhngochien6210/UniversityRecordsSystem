@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using UniversityRecords.Api.Data;
+using UniversityRecords.Api.Services;
 
 namespace UniversityRecords.Api.Controllers;
-using UniversityRecords.Api.Services;
 
 [ApiController]
 [Route("api/[controller]")]
@@ -71,6 +71,74 @@ public class StudentsController : ControllerBase
         });
     }
 
+    
+// GET: api/Students/me/grades
+// Student can only view their own grades.
+[HttpGet("me/grades")]
+[Authorize(Roles = "Student")]
+public async Task<IActionResult> GetMyGrades()
+{
+    var userIdValue = User.FindFirst(
+        ClaimTypes.NameIdentifier)?.Value;
+
+    if (!int.TryParse(userIdValue, out var userId))
+    {
+        return Unauthorized(new
+        {
+            success = false,
+            message = "Invalid user identity."
+        });
+    }
+
+    // Find the logged-in student's profile.
+    var student = await _context.StudentProfiles
+        .AsNoTracking()
+        .FirstOrDefaultAsync(s => s.user_id == userId);
+
+    if (student == null)
+    {
+        return NotFound(new
+        {
+            success = false,
+            message = "Student profile not found."
+        });
+    }
+
+    // Get courses and grades belonging to this student.
+    var grades = await (
+        from enrollment in _context.Enrollments.AsNoTracking()
+
+        join course in _context.Courses.AsNoTracking()
+            on enrollment.course_id equals course.course_id
+
+        join grade in _context.Grades.AsNoTracking()
+            on enrollment.enrollment_id equals grade.enrollment_id
+            into gradeGroup
+
+        from grade in gradeGroup.DefaultIfEmpty()
+
+        where enrollment.student_id == student.student_id
+
+        select new
+        {
+            courseCode = course.course_code,
+            courseName = course.course_name,
+            enrollmentStatus = enrollment.status,
+            grade = grade == null
+                ? (decimal?)null
+                : grade.grade_value
+        }
+    ).ToListAsync();
+
+    return Ok(new
+    {
+        success = true,
+        count = grades.Count,
+        data = grades
+    });
+}
+
+
     // GET: api/Students
     // Registrar can view all student profiles.
     [HttpGet]
@@ -116,7 +184,6 @@ public class StudentsController : ControllerBase
             });
         }
 
-        // Validate input lengths.
         if (request.Phone?.Length > 20)
         {
             return BadRequest(new
@@ -147,7 +214,6 @@ public class StudentsController : ControllerBase
             });
         }
 
-        // Update only permitted fields.
         profile.phone = request.Phone?.Trim();
         profile.address = request.Address?.Trim();
         profile.updated_at = DateTime.UtcNow;
