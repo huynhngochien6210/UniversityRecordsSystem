@@ -32,6 +32,9 @@ public class AuditLogsController : ControllerBase
                 log.audit_id,
                 log.timestamp,
                 log.acting_user_id,
+                acting_user_name = log.acting_user != null
+                    ? log.acting_user.full_name
+                    : "System",
                 log.event_type,
                 log.target_resource,
                 log.result,
@@ -45,6 +48,57 @@ public class AuditLogsController : ControllerBase
             success = true,
             count = logs.Count,
             data = logs
+        });
+    }
+
+    // GET: api/AuditLogs/access-control
+    [HttpGet("access-control")]
+    public async Task<IActionResult> GetAccessControl()
+    {
+        var roles = await _context.Roles
+            .AsNoTracking()
+            .OrderBy(r => r.role_id)
+            .Select(r => new
+            {
+                r.role_id,
+                r.role_name,
+                r.description
+            })
+            .ToListAsync();
+
+        var assignments = await _context.UserRoles
+            .AsNoTracking()
+            .OrderBy(ur => ur.user.username)
+            .Select(ur => new
+            {
+                ur.user_id,
+                ur.user.username,
+                full_name = ur.user.full_name,
+                email = ur.user.email,
+
+                ur.role_id,
+                role_name = ur.role.role_name,
+
+                ur.assigned_at,
+                assigned_by = ur.assigned_byNavigation != null
+                    ? ur.assigned_byNavigation.username
+                    : null,
+
+                ur.removed_at,
+
+                user_is_active = ur.user.is_active,
+
+                status = ur.removed_at == null
+                    ? "Active"
+                    : "Removed"
+            })
+            .ToListAsync();
+
+        return Ok(new
+        {
+            success = true,
+            roles,
+            assignments
         });
     }
 }

@@ -106,6 +106,7 @@ public class EnrollmentsController : ControllerBase
                 e.enrollment_id,
                 e.student_id,
                 e.student.student_code,
+                full_name = e.student.user.full_name,
                 e.course_id,
                 e.course.course_code,
                 e.course.course_name,

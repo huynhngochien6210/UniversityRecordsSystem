@@ -60,12 +60,41 @@ const screens = {
   }
 };
 
+const ADMIN_ROLES = [
+    { role_id: 1, role_name: "Student" },
+    { role_id: 2, role_name: "Lecturer" },
+    { role_id: 3, role_name: "Registrar" },
+    { role_id: 4, role_name: "Security Auditor" },
+    { role_id: 5, role_name: "System Administrator" }
+];
+
 let state = {
-  loggedIn: false,
-  role: "student",
-  screen: "login",
-  user: null,
-  studentProfile: null
+    loggedIn: false,
+    role: "student",
+    screen: "login",
+    user: null,
+    studentProfile: null,
+
+    studentDashboard: {
+        enrollmentCount: "—",
+        gradeCount: "—"
+    },
+
+    lecturerDashboard: {
+      courseCount: "—",
+      studentCount: "—"
+    },
+
+    registrarDashboard: {
+      studentCount: "—",
+      enrollmentCount: "—",
+      courseCount: "—"
+    },
+
+    adminDashboard: {
+    userCount: "—",
+    roleCount: "—"
+},
 };
 
 // ==========================================
@@ -256,6 +285,36 @@ async function go(screen) {
     return;
   }
 
+  // Registrar create/edit student screens
+  if (
+      state.role === "registrar" &&
+      ["registrar-create", "registrar-edit"].includes(screen)
+  ) {
+      state.screen = screen;
+      render();
+      return;
+  }
+
+  // Admin internal screens
+  if (
+      state.role === "admin" &&
+      ["admin-create-user", "admin-user-details"].includes(screen)
+  ) {
+      state.screen = screen;
+      render();
+      return;
+  }
+
+  if (
+    state.role === "admin" &&
+    screen === "admin-create-user"
+  ) {
+    state.screen = screen;
+    render();
+    await loadAdminCreateUserRoles();
+    return;
+  }
+
   // Check whether screen exists
   const allScreens = Object.values(screens)
     .flatMap(role => role.menu.map(item => item[0]));
@@ -279,8 +338,94 @@ async function go(screen) {
   state.screen = screen;
   render();
 
-  if (screen === "student-grades") {
-      loadStudentGrades();
+  if (state.role === "student") {
+      if (screen === "dashboard") {
+          await loadStudentDashboard();
+      }
+
+      if (screen === "student-profile") {
+          await loadStudentProfile();
+      }
+
+      if (screen === "student-edit") {
+          await loadStudentProfile();
+      }
+
+      if (screen === "student-enrollment") {
+          await loadStudentEnrollments();
+      }
+
+      if (screen === "student-grades") {
+          await loadStudentGrades();
+      }
+  }
+
+  if (state.role === "lecturer") {
+    if (screen === "dashboard") {
+        await loadLecturerDashboard();
+    }
+
+    if (screen === "lecturer-courses") {
+        await loadLecturerCourses();
+    }
+
+    if (screen === "lecturer-students") {
+        await loadLecturerStudents();
+    }
+
+    if (screen === "lecturer-grades") {
+        await loadLecturerGrades();
+    }
+  }
+
+  if (state.role === "registrar") {
+      if (screen === "dashboard") {
+          await loadRegistrarDashboard();
+      }
+
+      if (screen === "registrar-students") {
+          await loadRegistrarStudents();
+      }
+
+      if (screen === "registrar-enrollment") {
+          await loadRegistrarEnrollments();
+      }
+
+      if (screen === "registrar-create-enrollment") {
+          await loadRegistrarEnrollmentForm();
+      }
+
+      if (screen === "registrar-grades") {
+          await loadRegistrarGrades();
+      }
+  }
+
+  if (state.role === "auditor") {
+    if (screen === "auditor-logs") {
+        await loadAuditLogs();
+    }
+
+    if (screen === "auditor-access") {
+        await loadAuditorAccessControl();
+    }
+  }
+
+  if (state.role === "admin") {
+    if (screen === "dashboard") {
+        await loadAdminDashboard();
+    }
+
+    if (screen === "admin-users") {
+        await loadAdminUsers();
+    }
+
+    if (screen === "admin-roles") {
+        await loadAdminRoles();
+    }
+  }
+
+  if (state.role === "admin" && screen === "admin-roles") {
+    await loadAdminRoles();
   }
 }
 
@@ -369,15 +514,21 @@ async function login(event) {
     // Load student profile
     if (mappedRole === "student") {
       await loadStudentProfile();
+      await loadStudentDashboard();
 
       if (
-        state.loggedIn &&
-        state.role === "student" &&
-        ["student-profile", "student-edit"].includes(state.screen)
+          state.loggedIn &&
+          state.role === "student" &&
+          ["student-profile", "student-edit"].includes(state.screen)
       ) {
-        render();
+          render();
       }
     }
+
+  // Load lecturer dashboard
+  if (mappedRole === "lecturer") {
+      await loadLecturerDashboard();
+  }
 
   } catch (error) {
     errorElement.textContent =
@@ -417,6 +568,161 @@ async function loadStudentProfile() {
 
     state.studentProfile = null;
   }
+}
+
+async function lecturerApiGet(path) {
+    const response = await fetch(
+        `http://127.0.0.1:5049/api${path}`,
+        {
+            method: "GET",
+            credentials: "include"
+        }
+    );
+
+    // Đọc response dưới dạng text trước
+    const raw = await response.text();
+
+    let result = null;
+
+    // Chỉ parse JSON khi response có nội dung
+    if (raw.trim() !== "") {
+        try {
+            result = JSON.parse(raw);
+        } catch {
+            throw new Error(
+                `API ${path} returned invalid JSON. HTTP ${response.status}`
+            );
+        }
+    }
+
+    // Kiểm tra HTTP status
+    if (!response.ok) {
+        throw new Error(
+            result?.message ||
+            raw ||
+            `API ${path} failed. HTTP ${response.status}`
+        );
+    }
+
+    // GET thành công nhưng không có response body
+    if (!raw.trim()) {
+        throw new Error(
+            `API ${path} returned an empty response. HTTP ${response.status}`
+        );
+    }
+
+    // Hỗ trợ cả response dạng array và dạng { data: [...] }
+    const rows = Array.isArray(result)
+        ? result
+        : result?.data;
+
+    if (!Array.isArray(rows)) {
+        throw new Error(
+            `API ${path} did not return a valid data array.`
+        );
+    }
+
+    return rows;
+}
+
+async function registrarApiGet(path) {
+    const response = await fetch(
+        `http://127.0.0.1:5049/api${path}`,
+        {
+            method: "GET",
+            credentials: "include"
+        }
+    );
+
+    const raw = await response.text();
+
+    let result = null;
+
+    if (raw.trim()) {
+        try {
+            result = JSON.parse(raw);
+        } catch {
+            throw new Error(
+                `Invalid JSON from ${path}. HTTP ${response.status}`
+            );
+        }
+    }
+
+    if (!response.ok) {
+        throw new Error(
+            result?.message || `API ${path} failed. HTTP ${response.status}`
+        );
+    }
+
+    const rows = Array.isArray(result)
+        ? result
+        : result?.data;
+
+    if (!Array.isArray(rows)) {
+        throw new Error(`${path} did not return a data array.`);
+    }
+
+    return rows;
+}
+
+async function loadStudentDashboard() {
+    if (state.role !== "student") return;
+
+    try {
+        const [enrollmentResponse, gradeResponse] =
+            await Promise.all([
+                fetch(
+                    "http://127.0.0.1:5049/api/Enrollments/me",
+                    {
+                        method: "GET",
+                        credentials: "include"
+                    }
+                ),
+
+                fetch(
+                    "http://127.0.0.1:5049/api/Students/me/grades",
+                    {
+                        method: "GET",
+                        credentials: "include"
+                    }
+                )
+            ]);
+
+        if (!enrollmentResponse.ok) {
+            throw new Error("Cannot load enrollment data.");
+        }
+
+        if (!gradeResponse.ok) {
+            throw new Error("Cannot load grade data.");
+        }
+
+        const enrollmentResult = await enrollmentResponse.json();
+        const gradeResult = await gradeResponse.json();
+
+        const enrollments = enrollmentResult.data || [];
+        const grades = gradeResult.data || [];
+
+        state.studentDashboard = {
+            enrollmentCount: enrollments.length,
+
+            gradeCount: grades.filter(
+                grade =>
+                    grade.grade !== null &&
+                    grade.grade !== undefined
+            ).length
+        };
+
+        if (
+            state.loggedIn &&
+            state.role === "student" &&
+            state.screen === "dashboard"
+        ) {
+            render();
+        }
+
+    } catch (error) {
+        console.error("Load student dashboard error:", error);
+    }
 }
 
 async function saveStudentProfile() {
@@ -474,6 +780,74 @@ async function saveStudentProfile() {
 
     alert("Cannot connect to the server.");
   }
+}
+
+async function loadLecturerDashboard() {
+    if (state.role !== "lecturer") return;
+
+    try {
+        const [courses, enrollments] = await Promise.all([
+            lecturerApiGet("/Courses/me"),
+            lecturerApiGet("/Enrollments")
+        ]);
+
+        const studentIds = enrollments
+        .map(e =>
+            e.student_id ??
+            e.studentId ??
+            e.student_code ??
+            e.studentCode
+        )
+        .filter(id => id !== null && id !== undefined);
+
+        const uniqueStudents = new Set(studentIds);
+
+        state.lecturerDashboard = {
+            courseCount: courses.length,
+            studentCount: uniqueStudents.size
+        };
+
+        if (
+            state.loggedIn &&
+            state.role === "lecturer" &&
+            state.screen === "dashboard"
+        ) {
+            render();
+        }
+
+    } catch (error) {
+        console.error("Load Lecturer Dashboard error:", error);
+    }
+}
+
+async function loadRegistrarDashboard() {
+    if (state.role !== "registrar") return;
+
+    try {
+        const [students, enrollments, courses] =
+            await Promise.all([
+                registrarApiGet("/Students"),
+                registrarApiGet("/Enrollments"),
+                registrarApiGet("/Courses")
+            ]);
+
+        state.registrarDashboard = {
+            studentCount: students.length,
+            enrollmentCount: enrollments.length,
+            courseCount: courses.length
+        };
+
+        if (
+            state.loggedIn &&
+            state.role === "registrar" &&
+            state.screen === "dashboard"
+        ) {
+            render();
+        }
+
+    } catch (error) {
+        console.error("Registrar Dashboard error:", error);
+    }
 }
 
 // ==========================================
@@ -739,21 +1113,27 @@ function dashboard() {
 
   const blocks = {
     student: [
-      ["Enrolled Courses", "—"],
-      ["Grades", "—"],
+      [
+          "Enrolled Courses",
+          state.studentDashboard.enrollmentCount
+      ],
+      [
+          "Grades",
+          state.studentDashboard.gradeCount
+      ],
       ["Profile", "View"]
-    ],
+  ],
 
     lecturer: [
-      ["Assigned Courses", "—"],
-      ["Students", "—"],
+      ["Assigned Courses", state.lecturerDashboard.courseCount],
+      ["Students", state.lecturerDashboard.studentCount],
       ["Manage Grades", "Go to"]
     ],
 
     registrar: [
-      ["Students", "—"],
-      ["Enrollments", "—"],
-      ["Courses", "—"]
+      ["Students", state.registrarDashboard.studentCount],
+      ["Enrollments", state.registrarDashboard.enrollmentCount],
+      ["Courses", state.registrarDashboard.courseCount]
     ],
 
     auditor: [
@@ -762,8 +1142,8 @@ function dashboard() {
     ],
 
     admin: [
-      ["Users", "—"],
-      ["Roles", "—"]
+      ["Users", state.adminDashboard.userCount],
+      ["Roles", state.adminDashboard.roleCount]
     ]
   }[state.role];
 
@@ -966,18 +1346,107 @@ function studentProfile(edit = false) {
 // ==========================================
 
 function studentEnrollment() {
+    return `
+        <div class="page-title">
+            My Enrollment
+        </div>
 
-  return `
-    <div class="page-title">
-      My Enrollment
-    </div>
+        <div class="card-clean">
+            <div id="studentEnrollmentData">
+                Loading enrollments...
+            </div>
+        </div>
+    `;
+}
 
-    <div class="card-clean">
-      ${emptyState(
-        "Enrollment data has not been loaded from the server yet."
-      )}
-    </div>
-  `;
+async function loadStudentEnrollments() {
+    const container = document.getElementById(
+        "studentEnrollmentData"
+    );
+
+    if (!container) return;
+
+    container.innerHTML = `
+        <div class="text-muted text-center py-4">
+            Loading enrollments...
+        </div>
+    `;
+
+    try {
+        const response = await fetch(
+            "http://127.0.0.1:5049/api/Enrollments/me",
+            {
+                method: "GET",
+                credentials: "include"
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || "Failed to load enrollments."
+            );
+        }
+
+        const enrollments = result.data || [];
+
+        if (enrollments.length === 0) {
+            container.innerHTML = `
+                <div class="text-muted text-center py-4">
+                    You have no enrolled courses.
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = `
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Course Code</th>
+                            <th>Course Name</th>
+                            <th>Credits</th>
+                            <th>Enrolled At</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        ${enrollments.map(e => `
+                            <tr>
+                                <td>${esc(
+                                    e.courseCode ?? e.course_code ?? ""
+                                )}</td>
+
+                                <td>${esc(
+                                    e.courseName ?? e.course_name ?? ""
+                                )}</td>
+
+                                <td>${esc(e.credits ?? "")}</td>
+
+                                <td>${esc(
+                                    e.enrolledAt ?? e.enrolled_at ?? ""
+                                )}</td>
+
+                                <td>${esc(e.status ?? "")}</td>
+                            </tr>
+                        `).join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+    } catch (error) {
+        console.error("Load enrollments error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
 }
 
 // ==========================================
@@ -1089,233 +1558,948 @@ async function loadStudentGrades() {
 // ==========================================
 
 function lecturerCourses() {
+    return `
+        <div class="page-title">My Courses</div>
 
-  return `
-    <div class="page-title">
-      My Courses
-    </div>
-
-    <div class="card-clean">
-      ${emptyState(
-        "Course data has not been loaded from the server yet."
-      )}
-    </div>
-  `;
+        <div class="card-clean p-3">
+            <div id="lecturerCoursesContent">
+                Loading courses...
+            </div>
+        </div>
+    `;
 }
 
 function lecturerStudents() {
+    return `
+        <div class="page-title">Course Students</div>
 
-  return `
-    <div class="page-title">
-      Course Students
-    </div>
-
-    <div class="card-clean p-4">
-      ${emptyState(
-        "Student data has not been loaded from the server yet."
-      )}
-    </div>
-  `;
+        <div class="card-clean p-3">
+            <div id="lecturerStudentsContent">
+                Loading students...
+            </div>
+        </div>
+    `;
 }
 
 function lecturerGrades() {
+    return `
+        <div class="page-title">Manage Grades</div>
 
-  return `
-    <div class="page-title">
-      Manage Grades
-    </div>
+        <div class="card-clean p-3">
+            <div id="lecturerGradesContent">
+                Loading grades...
+            </div>
+        </div>
+    `;
+}
 
-    <div class="card-clean p-4">
-      ${emptyState(
-        "Grade management data has not been loaded from the server yet."
-      )}
-    </div>
-  `;
+// ==========================================
+// LECTURER API
+// ==========================================
+
+async function loadLecturerCourses() {
+    const container = document.getElementById(
+        "lecturerCoursesContent"
+    );
+
+    if (!container) return;
+
+    try {
+        const courses = await lecturerApiGet("/Courses/me");
+
+        if (courses.length === 0) {
+            container.innerHTML = emptyState(
+                "You have no assigned courses."
+            );
+            return;
+        }
+
+        container.innerHTML = `
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Course Code</th>
+                            <th>Course Name</th>
+                            <th>Credits</th>
+                            <th>Assigned At</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        ${courses.map(c => `
+                            <tr>
+                                <td>${esc(c.course_code ?? c.courseCode)}</td>
+                                <td>${esc(c.course_name ?? c.courseName)}</td>
+                                <td>${esc(c.credits)}</td>
+                                <td>${esc(c.assigned_at ?? c.assignedAt)}</td>
+                                <td>${(c.is_active ?? c.isActive)
+                                    ? "Active"
+                                    : "Inactive"}</td>
+                            </tr>
+                        `).join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+    } catch (error) {
+        console.error("Load lecturer courses error:", error);
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+
+async function loadLecturerStudents() {
+    const container = document.getElementById(
+        "lecturerStudentsContent"
+    );
+
+    if (!container) return;
+
+    try {
+        const enrollments = await lecturerApiGet("/Enrollments");
+
+        if (enrollments.length === 0) {
+            container.innerHTML = emptyState(
+                "No students are enrolled in your assigned courses."
+            );
+            return;
+        }
+
+        container.innerHTML = `
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Student Code</th>
+                            <th>Student Name</th>
+                            <th>Course Code</th>
+                            <th>Course Name</th>
+                            <th>Enrolled At</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        ${enrollments.map(e => `
+                            <tr>
+                                <td>${esc(e.student_code ?? e.studentCode)}</td>
+                                <td>${esc(e.full_name ?? e.fullName)}</td>
+                                <td>${esc(e.course_code ?? e.courseCode)}</td>
+                                <td>${esc(e.course_name ?? e.courseName)}</td>
+                                <td>${esc(e.enrolled_at ?? e.enrolledAt)}</td>
+                                <td>${esc(e.status)}</td>
+                            </tr>
+                        `).join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+    } catch (error) {
+        console.error("Load lecturer students error:", error);
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+
+async function loadLecturerGrades() {
+    const container = document.getElementById(
+        "lecturerGradesContent"
+    );
+
+    if (!container) return;
+
+    try {
+        const grades = await lecturerApiGet("/Grades");
+
+        if (grades.length === 0) {
+            container.innerHTML = emptyState(
+                "No grade records found for your assigned courses."
+            );
+            return;
+        }
+
+        container.innerHTML = `
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Student Code</th>
+                            <th>Course Code</th>
+                            <th>Course Name</th>
+                            <th>Current Grade</th>
+                            <th>New Grade</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        ${grades.map(g => `
+                            <tr>
+                                <td>${esc(g.student_code ?? g.studentCode)}</td>
+                                <td>${esc(g.course_code ?? g.courseCode)}</td>
+                                <td>${esc(g.course_name ?? g.courseName)}</td>
+                                <td>${g.grade_value == null
+                                    ? "Not graded"
+                                    : esc(g.grade_value)}</td>
+                                <td>
+                                    <input
+                                        type="number"
+                                        class="form-control"
+                                        id="grade-${Number(g.grade_id ?? g.gradeId)}"
+                                        min="0"
+                                        max="10"
+                                        step="0.01"
+                                        value="${g.grade_value ?? ""}"
+                                        placeholder="0 - 10"
+                                        style="min-width:100px"
+                                    >
+                                </td>
+                                <td>
+                                    <button
+                                        class="btn btn-primary btn-sm"
+                                        onclick="updateLecturerGrade(${Number(g.grade_id ?? g.gradeId)})"
+                                    >
+                                        Save
+                                    </button>
+                                </td>
+                            </tr>
+                        `).join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+    } catch (error) {
+        console.error("Load lecturer grades error:", error);
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+async function updateLecturerGrade(gradeId) {
+    const input = document.getElementById(`grade-${gradeId}`);
+
+    if (!input) return;
+
+    const gradeValue = Number(input.value);
+
+    if (
+        input.value.trim() === "" ||
+        !Number.isFinite(gradeValue) ||
+        gradeValue < 0 ||
+        gradeValue > 10
+    ) {
+        alert("Grade must be a number between 0 and 10.");
+        return;
+    }
+
+    try {
+        const response = await fetch(
+            `http://127.0.0.1:5049/api/Grades/${gradeId}`,
+            {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                credentials: "include",
+                body: JSON.stringify({
+                    gradeValue: gradeValue
+                })
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || "Failed to update grade."
+            );
+        }
+
+        alert("Grade updated successfully!");
+
+        await loadLecturerGrades();
+
+    } catch (error) {
+        console.error("Update grade error:", error);
+        alert(error.message);
+    }
 }
 
 // ==========================================
 // 13. REGISTRAR SCREENS
 // ==========================================
+let registrarStudentRows = [];
+
+async function loadRegistrarStudents() {
+    const container = document.getElementById(
+        "registrarStudentsContent"
+    );
+
+    if (!container) return;
+
+    try {
+        registrarStudentRows = await registrarApiGet("/Students");
+
+        renderRegistrarStudents(registrarStudentRows);
+
+    } catch (error) {
+        console.error("Load students error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+function renderRegistrarStudents(students) {
+    const container = document.getElementById(
+        "registrarStudentsContent"
+    );
+
+    if (!container) return;
+
+    if (!students.length) {
+        container.innerHTML = emptyState("No student records found.");
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Student Code</th>
+                        <th>Full Name</th>
+                        <th>Email</th>
+                        <th>Phone</th>
+                        <th>Address</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    ${students.map(s => `
+                        <tr>
+                            <td>${esc(s.student_code ?? s.studentCode)}</td>
+                            <td>${esc(s.full_name ?? s.fullName)}</td>
+                            <td>${esc(s.email)}</td>
+                            <td>${esc(s.phone)}</td>
+                            <td>${esc(s.address)}</td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    `;
+}
+
+function filterRegistrarStudents() {
+    const keyword = document
+        .getElementById("registrarStudentSearch")
+        ?.value.trim().toLowerCase() || "";
+
+    const filtered = registrarStudentRows.filter(s => {
+        const code = String(
+            s.student_code ?? s.studentCode ?? ""
+        ).toLowerCase();
+
+        const name = String(
+            s.full_name ?? s.fullName ?? ""
+        ).toLowerCase();
+
+        return code.includes(keyword) || name.includes(keyword);
+    });
+
+    renderRegistrarStudents(filtered);
+}
 
 function studentRecords() {
+    return `
+        <div class="page-title">Student Records</div>
 
-  return `
-    <div class="page-title">
-      Student Records
-    </div>
+        <div class="card-clean p-3">
+            <div class="d-flex justify-content-between gap-2 mb-3">
+                <input
+                    id="registrarStudentSearch"
+                    class="form-control"
+                    placeholder="Search by name or ID"
+                    style="max-width:350px"
+                    oninput="filterRegistrarStudents()"
+                >
 
-    <div class="card-clean p-3">
+                ${button(
+                    "Create Student",
+                    "btn btn-primary",
+                    "go('registrar-create')"
+                )}
+            </div>
 
-      <div class="d-flex justify-content-between gap-2 mb-3">
-
-        <input
-          class="form-control"
-          placeholder="Search by name or ID"
-          style="max-width:350px"
-        >
-
-        ${button(
-          "Create Student",
-          "btn btn-primary",
-          "go('registrar-create')"
-        )}
-
-      </div>
-
-      ${emptyState(
-        "Student records have not been loaded from the server yet."
-      )}
-
-    </div>
-  `;
+            <div id="registrarStudentsContent">
+                Loading student records...
+            </div>
+        </div>
+    `;
 }
 
 function studentForm(edit = false) {
+    return `
+        <div class="page-title">
+            ${edit ? "Edit Student" : "Create Student"}
+        </div>
 
-  return `
-    <div class="page-title">
-      ${edit ? "Edit Student" : "Create Student"}
-    </div>
+        <div class="card-clean p-4">
+            <form id="studentForm" onsubmit="submitStudent(event)">
 
-    <div class="card-clean p-4">
+                <div class="mb-3">
+                    <label class="form-label">Student ID *</label>
+                    <input
+                        type="text"
+                        id="studentCode"
+                        class="form-control"
+                        placeholder="Enter student ID"
+                        required
+                    >
+                </div>
 
-      ${field("Student ID")}
-      ${field("Full Name")}
-      ${field("Email")}
-      ${field("Phone")}
-      ${field("Address")}
+                <div class="mb-3">
+                    <label class="form-label">Full Name *</label>
+                    <input
+                        type="text"
+                        id="studentFullName"
+                        class="form-control"
+                        placeholder="Enter full name"
+                        required
+                    >
+                </div>
 
-      <div class="text-end mt-3">
+                <div class="mb-3">
+                    <label class="form-label">Email *</label>
+                    <input
+                        type="email"
+                        id="studentEmail"
+                        class="form-control"
+                        placeholder="Enter email"
+                        required
+                    >
+                </div>
 
-        ${button(
-          "Cancel",
-          "btn btn-light-border me-2",
-          "go('registrar-students')"
-        )}
+                <div class="mb-3">
+                    <label class="form-label">Phone</label>
+                    <input
+                        type="text"
+                        id="studentPhone"
+                        class="form-control"
+                        placeholder="Enter phone number"
+                    >
+                </div>
 
-        ${button(edit ? "Save" : "Create")}
+                <div class="mb-3">
+                    <label class="form-label">Address</label>
+                    <input
+                        type="text"
+                        id="studentAddress"
+                        class="form-control"
+                        placeholder="Enter address"
+                    >
+                </div>
 
-      </div>
+                <div id="studentFormMessage"></div>
 
-    </div>
-  `;
+                <div class="text-end mt-3">
+                    <button
+                        type="button"
+                        class="btn btn-light-border me-2"
+                        onclick="go('registrar-students')"
+                    >
+                        Cancel
+                    </button>
+
+                    <button
+                        type="submit"
+                        id="createStudentBtn"
+                        class="btn btn-primary"
+                    >
+                        Create Student
+                    </button>
+                </div>
+
+            </form>
+        </div>
+    `;
+}
+
+async function submitStudent(event) {
+    event.preventDefault();
+
+    const button = document.getElementById("createStudentBtn");
+    const message = document.getElementById("studentFormMessage");
+
+    const studentData = {
+        studentCode: document.getElementById("studentCode").value.trim(),
+        fullName: document.getElementById("studentFullName").value.trim(),
+        email: document.getElementById("studentEmail").value.trim(),
+        phone: document.getElementById("studentPhone").value.trim() || null,
+        address: document.getElementById("studentAddress").value.trim() || null
+    };
+
+    button.disabled = true;
+    button.textContent = "Creating...";
+
+    message.innerHTML = "";
+
+    try {
+        const response = await fetch(
+            "http://127.0.0.1:5049/api/Students",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                credentials: "include",
+                body: JSON.stringify(studentData)
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || "Could not create student."
+            );
+        }
+
+        // Hiển thị mật khẩu tạm thời
+        alert(
+            "Student created successfully!\n\n" +
+            "Student ID: " + result.data.student_code + "\n" +
+            "Username: " + result.data.student_code + "\n" +
+            "Temporary Password: " + result.data.temporaryPassword
+        );
+
+        // Quay lại danh sách sinh viên
+        await go("registrar-students");
+
+    } catch (error) {
+        console.error("Create student error:", error);
+
+        message.innerHTML = `
+            <div class="alert alert-danger mt-3">
+                ${esc(error.message)}
+            </div>
+        `;
+
+        button.disabled = false;
+        button.textContent = "Create Student";
+    }
 }
 
 function enrollmentManagement() {
+    return `
+        <div class="page-title">Enrollment Management</div>
 
-  return `
-    <div class="page-title">
-      Enrollment Management
-    </div>
+        <div class="card-clean p-3">
+            <div class="d-flex justify-content-between gap-2 mb-3">
+                <input
+                    id="registrarEnrollmentSearch"
+                    class="form-control"
+                    placeholder="Search by student or course"
+                    style="max-width:350px"
+                    oninput="filterRegistrarEnrollments()"
+                >
 
-    <div class="card-clean p-3">
+                ${button(
+                    "Create Enrollment",
+                    "btn btn-primary",
+                    "go('registrar-create-enrollment')"
+                )}
+            </div>
 
-      <div class="d-flex justify-content-between gap-2 mb-3">
-
-        <input
-          class="form-control"
-          placeholder="Search by student or course"
-          style="max-width:350px"
-        >
-
-        ${button(
-          "Create Enrollment",
-          "btn btn-primary",
-          "go('registrar-create-enrollment')"
-        )}
-
-      </div>
-
-      ${emptyState(
-        "Enrollment records have not been loaded from the server yet."
-      )}
-
-    </div>
-  `;
+            <div id="registrarEnrollmentsContent">
+                Loading enrollment records...
+            </div>
+        </div>
+    `;
 }
 
 function createEnrollment() {
+    return `
+        <div class="page-title">Create Enrollment</div>
 
-  return `
-    <div class="page-title">
-      Create Enrollment
-    </div>
+        <div class="card-clean p-4">
+            <div class="mb-3">
+                <label class="form-label">Student</label>
+                <select id="enrollmentStudent" class="form-select">
+                    <option value="">Loading students...</option>
+                </select>
+            </div>
 
-    <div class="card-clean p-4">
+            <div class="mb-3">
+                <label class="form-label">Course</label>
+                <select id="enrollmentCourse" class="form-select">
+                    <option value="">Loading courses...</option>
+                </select>
+            </div>
 
-      <div class="mb-3">
-        <label class="form-label">
-          Student
-        </label>
+            <div id="createEnrollmentError"
+                 class="text-danger mb-3"></div>
 
-        <select class="form-select" disabled>
-          <option>Student list is not loaded</option>
-        </select>
-      </div>
+            <div class="text-end mt-3">
+                ${button(
+                    "Cancel",
+                    "btn btn-light-border me-2",
+                    "go('registrar-enrollment')"
+                )}
 
-      <div class="mb-3">
-        <label class="form-label">
-          Course
-        </label>
-
-        <select class="form-select" disabled>
-          <option>Course list is not loaded</option>
-        </select>
-      </div>
-
-      <div class="text-end mt-3">
-        ${button(
-          "Cancel",
-          "btn btn-light-border me-2",
-          "go('registrar-enrollment')"
-        )}
-      </div>
-
-    </div>
-  `;
+                ${button(
+                    "Create Enrollment",
+                    "btn btn-primary",
+                    "submitRegistrarEnrollment()"
+                )}
+            </div>
+        </div>
+    `;
 }
 
 function registrarGrades() {
+    return `
+        <div class="page-title">View Grades</div>
 
-  return `
-    <div class="page-title">
-      View Grades
-    </div>
+        <div class="card-clean p-3">
+            <div class="row g-2 mb-3">
+                <div class="col-md-5">
+                    <select id="gradeStudentFilter" class="form-select">
+                        <option value="">All Students</option>
+                    </select>
+                </div>
 
-    <div class="card-clean p-3">
+                <div class="col-md-5">
+                    <select id="gradeCourseFilter" class="form-select">
+                        <option value="">All Courses</option>
+                    </select>
+                </div>
 
-      <div class="row g-2 mb-3">
+                <div class="col-md-2">
+                    <button
+                        class="btn btn-primary w-100"
+                        onclick="filterRegistrarGrades()"
+                    >
+                        Search
+                    </button>
+                </div>
+            </div>
 
-        <div class="col-md-5">
-          <select class="form-select" disabled>
-            <option>Student list is not loaded</option>
-          </select>
+            <div id="registrarGradesContent">
+                Loading grade records...
+            </div>
         </div>
+    `;
+}
 
-        <div class="col-md-5">
-          <select class="form-select" disabled>
-            <option>Course list is not loaded</option>
-          </select>
+let registrarGradeRows = [];
+
+async function loadRegistrarGrades() {
+    const container = document.getElementById("registrarGradesContent");
+
+    if (!container) return;
+
+    try {
+        const [students, courses, grades] = await Promise.all([
+            registrarApiGet("/Students"),
+            registrarApiGet("/Courses"),
+            registrarApiGet("/Grades")
+        ]);
+
+        registrarGradeRows = grades;
+
+        document.getElementById("gradeStudentFilter").innerHTML = `
+            <option value="">All Students</option>
+            ${students.map(s => `
+                <option value="${s.student_id ?? s.studentId}">
+                    ${esc(s.student_code ?? s.studentCode)}
+                    - ${esc(s.full_name ?? s.fullName)}
+                </option>
+            `).join("")}
+        `;
+
+        document.getElementById("gradeCourseFilter").innerHTML = `
+            <option value="">All Courses</option>
+            ${courses.map(c => `
+                <option value="${c.course_id ?? c.courseId}">
+                    ${esc(c.course_code ?? c.courseCode)}
+                    - ${esc(c.course_name ?? c.courseName)}
+                </option>
+            `).join("")}
+        `;
+
+        renderRegistrarGrades(grades);
+
+    } catch (error) {
+        console.error("Load Registrar Grades error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+function filterRegistrarGrades() {
+    const studentId = document.getElementById("gradeStudentFilter").value;
+    const courseId = document.getElementById("gradeCourseFilter").value;
+
+    const filtered = registrarGradeRows.filter(g => {
+        const matchStudent = !studentId ||
+            String(g.student_id ?? g.studentId) === studentId;
+
+        const matchCourse = !courseId ||
+            String(g.course_id ?? g.courseId) === courseId;
+
+        return matchStudent && matchCourse;
+    });
+
+    renderRegistrarGrades(filtered);
+}
+
+function renderRegistrarGrades(grades) {
+    const container = document.getElementById("registrarGradesContent");
+
+    if (!container) return;
+
+    if (!grades.length) {
+        container.innerHTML = emptyState("No grade records found.");
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Student Code</th>
+                        <th>Student Name</th>
+                        <th>Course Code</th>
+                        <th>Course Name</th>
+                        <th>Grade</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    ${grades.map(g => `
+                        <tr>
+                            <td>${esc(g.student_code ?? g.studentCode)}</td>
+                            <td>${esc(g.full_name ?? g.fullName)}</td>
+                            <td>${esc(g.course_code ?? g.courseCode)}</td>
+                            <td>${esc(g.course_name ?? g.courseName)}</td>
+                            <td>${g.grade_value == null
+                                ? "Not graded"
+                                : esc(g.grade_value)}</td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
         </div>
+    `;
+}
 
-        <div class="col-md-2">
-          <button
-            class="btn btn-primary w-100"
-            type="button"
-            disabled
-          >
-            Search
-          </button>
+let registrarEnrollmentRows = [];
+
+async function loadRegistrarEnrollments() {
+    const container = document.getElementById(
+        "registrarEnrollmentsContent"
+    );
+
+    if (!container) return;
+
+    try {
+        registrarEnrollmentRows =
+            await registrarApiGet("/Enrollments");
+
+        renderRegistrarEnrollments(registrarEnrollmentRows);
+
+    } catch (error) {
+        console.error("Load enrollments error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+function renderRegistrarEnrollments(enrollments) {
+    const container = document.getElementById(
+        "registrarEnrollmentsContent"
+    );
+
+    if (!container) return;
+
+    if (!enrollments.length) {
+        container.innerHTML = emptyState("No enrollment records found.");
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Student Code</th>
+                        <th>Student Name</th>
+                        <th>Course Code</th>
+                        <th>Course Name</th>
+                        <th>Enrolled At</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    ${enrollments.map(e => `
+                        <tr>
+                            <td>${esc(e.student_code ?? e.studentCode)}</td>
+                            <td>${esc(e.full_name ?? e.fullName)}</td>
+                            <td>${esc(e.course_code ?? e.courseCode)}</td>
+                            <td>${esc(e.course_name ?? e.courseName)}</td>
+                            <td>${esc(e.enrolled_at ?? e.enrolledAt)}</td>
+                            <td>${esc(e.status)}</td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
         </div>
+    `;
+}
 
-      </div>
+function filterRegistrarEnrollments() {
+    const keyword = document
+        .getElementById("registrarEnrollmentSearch")
+        ?.value.trim().toLowerCase() || "";
 
-      ${emptyState(
-        "Grade records have not been loaded from the server yet."
-      )}
+    const filtered = registrarEnrollmentRows.filter(e => {
+        const values = [
+            e.student_code,
+            e.studentCode,
+            e.full_name,
+            e.fullName,
+            e.course_code,
+            e.courseCode,
+            e.course_name,
+            e.courseName
+        ];
 
-    </div>
-  `;
+        return values.some(v =>
+            String(v ?? "").toLowerCase().includes(keyword)
+        );
+    });
+
+    renderRegistrarEnrollments(filtered);
+}
+
+async function loadRegistrarEnrollmentForm() {
+    const studentSelect = document.getElementById("enrollmentStudent");
+    const courseSelect = document.getElementById("enrollmentCourse");
+
+    if (!studentSelect || !courseSelect) return;
+
+    try {
+        const [students, courses] = await Promise.all([
+            registrarApiGet("/Students"),
+            registrarApiGet("/Courses")
+        ]);
+
+        studentSelect.innerHTML = `
+            <option value="">Select Student</option>
+            ${students.map(s => `
+                <option value="${s.student_id ?? s.studentId}">
+                    ${esc(s.student_code ?? s.studentCode)}
+                    - ${esc(s.full_name ?? s.fullName)}
+                </option>
+            `).join("")}
+        `;
+
+        courseSelect.innerHTML = `
+            <option value="">Select Course</option>
+            ${courses.map(c => `
+                <option value="${c.course_id ?? c.courseId}">
+                    ${esc(c.course_code ?? c.courseCode)}
+                    - ${esc(c.course_name ?? c.courseName)}
+                </option>
+            `).join("")}
+        `;
+
+    } catch (error) {
+        console.error("Load enrollment form error:", error);
+
+        studentSelect.innerHTML = `<option value="">Cannot load students</option>`;
+        courseSelect.innerHTML = `<option value="">Cannot load courses</option>`;
+
+        document.getElementById("createEnrollmentError").textContent =
+            error.message;
+    }
+}
+
+async function submitRegistrarEnrollment() {
+    const studentId = document.getElementById("enrollmentStudent").value;
+    const courseId = document.getElementById("enrollmentCourse").value;
+    const errorElement = document.getElementById("createEnrollmentError");
+
+    errorElement.textContent = "";
+
+    if (!studentId || !courseId) {
+        errorElement.textContent = "Please select both Student and Course.";
+        return;
+    }
+
+    try {
+        const response = await fetch(
+            "http://127.0.0.1:5049/api/Enrollments",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                credentials: "include",
+                body: JSON.stringify({
+                    studentId: Number(studentId),
+                    courseId: Number(courseId)
+                })
+            }
+        );
+
+        const raw = await response.text();
+        const result = raw ? JSON.parse(raw) : null;
+
+        if (!response.ok) {
+            throw new Error(
+                result?.message || `HTTP ${response.status}`
+            );
+        }
+
+        alert("Enrollment created successfully!");
+        await go("registrar-enrollment");
+
+    } catch (error) {
+        console.error("Create enrollment error:", error);
+        errorElement.textContent = error.message;
+    }
 }
 
 // ==========================================
@@ -1323,203 +2507,860 @@ function registrarGrades() {
 // ==========================================
 
 function auditLogs() {
+    return `
+        <div class="page-title">Audit Logs</div>
 
-  return `
-    <div class="page-title">
-      Audit Logs
-    </div>
+        <div class="card-clean p-3">
+            <div class="row g-2 mb-3">
+                <div class="col-md-3">
+                    <select id="auditEventType" class="form-select">
+                        <option value="">All Event Types</option>
+                    </select>
+                </div>
 
-    <div class="card-clean p-3">
+                <div class="col-md-2">
+                    <select id="auditResult" class="form-select">
+                        <option value="">All Results</option>
+                        <option value="SUCCESS">Success</option>
+                        <option value="FAILED">Failed</option>
+                    </select>
+                </div>
 
-      <div class="row g-2 mb-3">
+                <div class="col-md-2">
+                    <input id="auditFromDate" class="form-control" type="date">
+                </div>
 
-        <div class="col-md-3">
-          <select class="form-select">
-            <option>All Event Types</option>
-            <option>LOGIN_SUCCESS</option>
-            <option>LOGIN_FAILED</option>
-            <option>GRADE_UPDATE</option>
-          </select>
+                <div class="col-md-2">
+                    <input id="auditToDate" class="form-control" type="date">
+                </div>
+
+                <div class="col-md-3">
+                    <button class="btn btn-primary"
+                        onclick="filterAuditLogs()">
+                        Search
+                    </button>
+                </div>
+            </div>
+
+            <div id="auditLogsContent">
+                <div class="text-muted text-center py-4">
+                    Loading audit logs...
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+let auditLogData = [];
+
+async function loadAuditLogs() {
+    const container = document.getElementById("auditLogsContent");
+    if (!container) return;
+
+    container.innerHTML = `
+        <div class="text-muted text-center py-4">
+            Loading audit logs...
+        </div>
+    `;
+
+    try {
+        const response = await fetch(
+            "http://127.0.0.1:5049/api/AuditLogs",
+            {
+                method: "GET",
+                credentials: "include"
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || `HTTP ${response.status}`
+            );
+        }
+
+        auditLogData = result.data || [];
+
+        const eventSelect = document.getElementById("auditEventType");
+        const eventTypes = [...new Set(
+            auditLogData.map(log => log.event_type).filter(Boolean)
+        )];
+
+        eventSelect.innerHTML =
+            `<option value="">All Event Types</option>` +
+            eventTypes.map(type =>
+                `<option value="${esc(type)}">${esc(type)}</option>`
+            ).join("");
+
+        renderAuditLogs(auditLogData);
+
+    } catch (error) {
+        console.error("Load Audit Logs error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+function filterAuditLogs() {
+    const eventType = document.getElementById("auditEventType").value;
+    const result = document.getElementById("auditResult").value;
+    const fromDate = document.getElementById("auditFromDate").value;
+    const toDate = document.getElementById("auditToDate").value;
+
+    const filtered = auditLogData.filter(log => {
+        const logDate = log.timestamp
+            ? new Date(log.timestamp)
+            : null;
+
+        const matchesEvent =
+            !eventType || log.event_type === eventType;
+
+        const matchesResult =
+            !result ||
+            (log.result || "").toUpperCase() === result;
+
+        const matchesFrom =
+            !fromDate ||
+            (logDate && logDate >= new Date(fromDate + "T00:00:00"));
+
+        const matchesTo =
+            !toDate ||
+            (logDate && logDate <= new Date(toDate + "T23:59:59"));
+
+        return matchesEvent && matchesResult &&
+            matchesFrom && matchesTo;
+    });
+
+    renderAuditLogs(filtered);
+}
+
+function renderAuditLogs(logs) {
+    const container = document.getElementById("auditLogsContent");
+    if (!container) return;
+
+    if (!logs.length) {
+        container.innerHTML = `
+            <div class="text-muted text-center py-4">
+                No audit log records found.
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>Acting User</th>
+                        <th>Event Type</th>
+                        <th>Target Resource</th>
+                        <th>Result</th>
+                        <th>Details</th>
+                        <th>IP Address</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${logs.map(log => `
+                        <tr>
+                            <td>${esc(
+                                log.timestamp
+                                    ? new Date(log.timestamp).toLocaleString()
+                                    : ""
+                            )}</td>
+                            <td>${esc(
+                                log.acting_user_name ||
+                                log.acting_user_id ||
+                                "System"
+                            )}</td>
+                            <td>${esc(log.event_type)}</td>
+                            <td>${esc(log.target_resource)}</td>
+                            <td>${esc(log.result)}</td>
+                            <td>${esc(log.details)}</td>
+                            <td>${esc(log.ip_address)}</td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
         </div>
 
-        <div class="col-md-2">
-          <select class="form-select">
-            <option>All Results</option>
-            <option>Success</option>
-            <option>Failed</option>
-          </select>
+        <div class="text-muted mt-2">
+            Showing ${logs.length} record(s).
         </div>
-
-        <div class="col-md-2">
-          <input
-            class="form-control"
-            type="date"
-          >
-        </div>
-
-        <div class="col-md-2">
-          <input
-            class="form-control"
-            type="date"
-          >
-        </div>
-
-        <div class="col-md-3">
-          ${button("Search")}
-        </div>
-
-      </div>
-
-      ${emptyState(
-        "Audit log records have not been loaded from the server yet."
-      )}
-
-    </div>
-  `;
+    `;
 }
 
 function accessControl() {
+    return `
+        <div class="page-title">
+            Access Control
+        </div>
 
-  return `
-    <div class="page-title">
-      Access Control Configuration
-    </div>
+        <div class="card-clean p-3">
 
-    <div class="card-clean p-3">
+            <div class="mb-3" style="max-width:350px">
+                <label class="form-label">Filter by Role</label>
 
-      <div
-        class="mb-3"
-        style="max-width:300px"
-      >
-        <label class="form-label">
-          Role
-        </label>
+                <select id="auditorRoleFilter"
+                    class="form-select"
+                    onchange="filterAuditorAccess()">
+                    <option value="">All Roles</option>
+                </select>
+            </div>
 
-        <select class="form-select">
-          <option>Student</option>
-          <option>Lecturer</option>
-          <option>Registrar</option>
-          <option>Security Auditor</option>
-          <option>System Administrator</option>
-        </select>
-      </div>
+            <div id="auditorAccessContent">
+                <div class="text-muted text-center py-4">
+                    Loading access control data...
+                </div>
+            </div>
 
-      ${table(
-        ["Resource", "View", "Create", "Update"],
-        [
-          ["Own Profile", "Allow", "—", "Allow"],
-          ["Own Enrollment", "Allow", "—", "Deny"],
-          ["Own Grades", "Allow", "—", "Deny"],
-          ["Other Student Record", "Deny", "—", "Deny"],
-          ["Grades", "Deny", "—", "Deny"]
-        ]
-      )}
+        </div>
+    `;
+}
 
-    </div>
-  `;
+let auditorAccessData = [];
+
+async function loadAuditorAccessControl() {
+    const container = document.getElementById(
+        "auditorAccessContent"
+    );
+
+    if (!container) return;
+
+    try {
+        const response = await fetch(
+            "http://127.0.0.1:5049/api/AuditLogs/access-control",
+            {
+                method: "GET",
+                credentials: "include"
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || `HTTP ${response.status}`
+            );
+        }
+
+        auditorAccessData = result.assignments || [];
+
+        const roleSelect = document.getElementById(
+            "auditorRoleFilter"
+        );
+
+        roleSelect.innerHTML =
+            `<option value="">All Roles</option>` +
+            (result.roles || []).map(role => `
+                <option value="${esc(role.role_id)}">
+                    ${esc(role.role_name)}
+                </option>
+            `).join("");
+
+        renderAuditorAccess(auditorAccessData);
+
+    } catch (error) {
+        console.error("Load Access Control error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+function filterAuditorAccess() {
+    const roleId = document.getElementById(
+        "auditorRoleFilter"
+    ).value;
+
+    const filtered = auditorAccessData.filter(item =>
+        !roleId || String(item.role_id) === roleId
+    );
+
+    renderAuditorAccess(filtered);
+}
+
+function renderAuditorAccess(assignments) {
+    const container = document.getElementById(
+        "auditorAccessContent"
+    );
+
+    if (!container) return;
+
+    if (!assignments.length) {
+        container.innerHTML = `
+            <div class="text-muted text-center py-4">
+                No role assignments found.
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Username</th>
+                        <th>Full Name</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Assigned At</th>
+                        <th>Assigned By</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    ${assignments.map(item => `
+                        <tr>
+                            <td>${esc(item.username)}</td>
+                            <td>${esc(item.full_name)}</td>
+                            <td>${esc(item.email)}</td>
+                            <td>${esc(item.role_name)}</td>
+                            <td>${esc(
+                                item.assigned_at
+                                    ? new Date(item.assigned_at).toLocaleString()
+                                    : ""
+                            )}</td>
+                            <td>${esc(item.assigned_by || "System")}</td>
+                            <td>
+                                <span class="badge ${
+                                    item.status === "Active" &&
+                                    item.user_is_active
+                                        ? "bg-success"
+                                        : "bg-secondary"
+                                }">
+                                    ${esc(
+                                        item.user_is_active
+                                            ? item.status
+                                            : "Inactive User"
+                                    )}
+                                </span>
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="text-muted mt-2">
+            Total: ${assignments.length} assignment(s).
+        </div>
+    `;
 }
 
 // ==========================================
 // 15. ADMIN SCREENS
 // ==========================================
 
+async function loadAdminDashboard() {
+    if (state.role !== "admin") return;
+
+    try {
+        const [users, roles] = await Promise.all([
+            adminApiGet("/users"),
+            adminApiGet("/roles")
+        ]);
+
+        state.adminDashboard = {
+            userCount: users.length,
+            roleCount: roles.length
+        };
+
+        if (
+            state.loggedIn &&
+            state.role === "admin" &&
+            state.screen === "dashboard"
+        ) {
+            render();
+        }
+    } catch (error) {
+        console.error("Admin Dashboard error:", error);
+    }
+}
+
+async function adminApiGet(path) {
+    const response = await fetch(
+        `http://127.0.0.1:5049/api/UserRoles${path}`,
+        {
+            method: "GET",
+            credentials: "include"
+        }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+        throw new Error(
+            result.message || `HTTP ${response.status}`
+        );
+    }
+
+    return result.data || [];
+}
+
 function userManagement() {
+    return `
+        <div class="page-title">
+            User Management
+        </div>
 
-  return `
-    <div class="page-title">
-      User Management
-    </div>
+        <div class="card-clean p-3">
 
-    <div class="card-clean p-3">
+            <div class="d-flex justify-content-between gap-2 mb-3">
 
-      <div class="d-flex justify-content-between gap-2 mb-3">
+                <input
+                    id="adminUserSearch"
+                    class="form-control"
+                    placeholder="Search by username or name"
+                    style="max-width:350px"
+                    oninput="filterAdminUsers()"
+                >
 
-        <input
-          class="form-control"
-          placeholder="Search by username or name"
-          style="max-width:350px"
-        >
+                ${button(
+                    "Create User",
+                    "btn btn-primary",
+                    "go('admin-create-user')"
+                )}
 
-        ${button(
-          "Create User",
-          "btn btn-primary",
-          "go('admin-create-user')"
-        )}
+            </div>
 
-      </div>
+            <div id="adminUsersContent">
+                <div class="text-muted text-center py-4">
+                    Loading users...
+                </div>
+            </div>
 
-      ${emptyState(
-        "User records have not been loaded from the server yet."
-      )}
+        </div>
+    `;
+}
 
-    </div>
-  `;
+function roleManagement() {
+    return `
+        <div class="page-title">Role Management</div>
+
+        <div class="card-clean p-3">
+            <div class="mb-3" style="max-width:350px">
+                <label class="form-label">Select Role</label>
+                <select id="adminRoleFilter"
+                    class="form-select"
+                    onchange="filterAdminRoleUsers()">
+                    <option value="">All Roles</option>
+                </select>
+            </div>
+
+            <div id="adminRolesContent">
+                <div class="text-muted text-center py-4">
+                    Loading roles...
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+let adminRoleData = [];
+let adminRoleUsers = [];
+
+async function loadAdminRoles() {
+    const container = document.getElementById("adminRolesContent");
+    if (!container) return;
+
+    try {
+        const [roles, users] = await Promise.all([
+            adminApiGet("/roles"),
+            adminApiGet("/users")
+        ]);
+
+        adminRoleData = roles;
+        adminRoleUsers = users;
+
+        const select = document.getElementById("adminRoleFilter");
+
+        select.innerHTML =
+            `<option value="">All Roles</option>` +
+            roles.map(role => `
+                <option value="${esc(role.role_id)}">
+                    ${esc(role.role_name)}
+                </option>
+            `).join("");
+
+        renderAdminRoles(users);
+
+    } catch (error) {
+        console.error("Load Admin Roles error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+function filterAdminRoleUsers() {
+    const roleId = document.getElementById("adminRoleFilter").value;
+
+    const filtered = adminRoleUsers.filter(user =>
+        !roleId ||
+        (user.roles || []).some(role =>
+            String(role.role_id ?? role.role_id) === roleId ||
+            String(role) === roleId
+        )
+    );
+
+    renderAdminRoles(filtered);
+}
+
+function renderAdminRoles(users) {
+    const container = document.getElementById("adminRolesContent");
+    if (!container) return;
+
+    if (!users.length) {
+        container.innerHTML = `
+            <div class="text-muted text-center py-4">
+                No role assignments found.
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Username</th>
+                        <th>Full Name</th>
+                        <th>Assigned Roles</th>
+                        <th>Account Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${users.map(user => `
+                        <tr>
+                            <td>${esc(user.username)}</td>
+                            <td>${esc(user.full_name)}</td>
+                            <td>${esc((user.roles || []).join(", "))}</td>
+                            <td>
+                                ${user.is_active ? "Active" : "Inactive"}
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    `;
+}
+
+let adminUserData = [];
+
+async function loadAdminUsers() {
+    const container = document.getElementById("adminUsersContent");
+
+    if (!container) return;
+
+    try {
+        const users = await adminApiGet("/users");
+
+        adminUserData = users;
+
+        renderAdminUsers(users);
+
+    } catch (error) {
+        console.error("Load Admin Users error:", error);
+
+        container.innerHTML = `
+            <div class="text-danger text-center py-4">
+                ${esc(error.message)}
+            </div>
+        `;
+    }
+}
+
+function filterAdminUsers() {
+    const keyword = document
+        .getElementById("adminUserSearch")
+        .value.toLowerCase()
+        .trim();
+
+    const filtered = adminUserData.filter(user =>
+        (user.username || "").toLowerCase().includes(keyword) ||
+        (user.full_name || "").toLowerCase().includes(keyword)
+    );
+
+    renderAdminUsers(filtered);
+}
+
+function renderAdminUsers(users) {
+    const container = document.getElementById("adminUsersContent");
+
+    if (!container) return;
+
+    if (users.length === 0) {
+        container.innerHTML = `
+            <div class="text-muted text-center py-4">
+                No user records found.
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Username</th>
+                        <th>Full Name</th>
+                        <th>Email</th>
+                        <th>Roles</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    ${users.map(user => `
+                        <tr>
+                            <td>${esc(user.username)}</td>
+                            <td>${esc(user.full_name)}</td>
+                            <td>${esc(user.email)}</td>
+                            <td>${esc((user.roles || []).join(", "))}</td>
+                            <td>
+                                <span class="badge ${
+                                    user.is_active
+                                        ? "bg-success"
+                                        : "bg-secondary"
+                                }">
+                                    ${user.is_active ? "Active" : "Inactive"}
+                                </span>
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    `;
 }
 
 function createUser() {
+    return `
+        <div class="page-title">Create User</div>
 
-  return `
-    <div class="page-title">
-      Create User
-    </div>
+        <div class="card-clean p-4">
+            <form id="adminCreateUserForm"
+                onsubmit="submitAdminUser(event)">
 
-    <div class="card-clean p-4">
+                <div class="mb-3">
+                    <label class="form-label">Username</label>
+                    <input id="adminUsername"
+                        class="form-control"
+                        required>
+                </div>
 
-      ${field("Username")}
-      ${field("Password")}
-      ${field("Full Name")}
-      ${field("Email")}
+                <div class="mb-3">
+                    <label class="form-label">Password</label>
+                    <input id="adminPassword"
+                        type="password"
+                        class="form-control"
+                        minlength="8"
+                        required>
+                </div>
 
-      <div class="mb-3">
+                <div class="mb-3">
+                    <label class="form-label">Full Name</label>
+                    <input id="adminFullName"
+                        class="form-control"
+                        required>
+                </div>
 
-        <label class="form-label">
-          Status
-        </label>
+                <div class="mb-3">
+                    <label class="form-label">Email</label>
+                    <input id="adminEmail"
+                        type="email"
+                        class="form-control"
+                        required>
+                </div>
 
-        <div>
+                <div class="mb-3">
+                    <label class="form-label">Role</label>
+                    <select id="adminNewUserRole"
+                      class="form-select"
+                      required>
 
-          <div class="form-check form-check-inline">
-            <input
-              class="form-check-input"
-              type="radio"
-              checked
-              name="status"
-            >
+                      <option value="">Select a role</option>
+                      <option value="1">Lecturer</option>
+                      <option value="3">Registrar</option>
+                      <option value="4">Security Auditor</option>
+                      <option value="5">System Administrator</option>
 
-            <label class="form-check-label">
-              Active
-            </label>
-          </div>
+                  </select>
+                </div>
 
-          <div class="form-check form-check-inline">
-            <input
-              class="form-check-input"
-              type="radio"
-              name="status"
-            >
+                <div class="mb-3">
+                    <label class="form-label">Status</label>
+                    <select id="adminUserStatus" class="form-select">
+                        <option value="true">Active</option>
+                        <option value="false">Disabled</option>
+                    </select>
+                </div>
 
-            <label class="form-check-label">
-              Disabled
-            </label>
-          </div>
+                <div id="adminCreateUserMessage"
+                    class="small mb-3"></div>
 
+                <div class="text-end">
+                    <button type="button"
+                        class="btn btn-light-border me-2"
+                        onclick="go('admin-users')">
+                        Cancel
+                    </button>
+
+                    <button type="submit"
+                        id="adminCreateUserBtn"
+                        class="btn btn-primary">
+                        Create
+                    </button>
+                </div>
+            </form>
         </div>
-      </div>
+    `;
+}
 
-      <div class="text-end mt-3">
+async function loadAdminCreateUserRoles() {
+    const select = document.getElementById("adminNewUserRole");
 
-        ${button(
-          "Cancel",
-          "btn btn-light-border me-2",
-          "go('admin-users')"
-        )}
+    if (!select) return;
 
-        ${button("Create")}
+    const availableRoles = ADMIN_ROLES.filter(
+        role => role.role_name !== "Student"
+    );
 
-      </div>
+    select.innerHTML = `
+        <option value="">Select a role</option>
+        ${availableRoles.map(role => `
+            <option value="${role.role_id}">
+                ${esc(role.role_name)}
+            </option>
+        `).join("")}
+    `;
+}
 
-    </div>
-  `;
+async function submitAdminUser(event) {
+    event.preventDefault();
+
+    const message = document.getElementById(
+        "adminCreateUserMessage"
+    );
+
+    const button = document.getElementById(
+        "adminCreateUserBtn"
+    );
+
+    const requestData = {
+        username: document.getElementById("adminUsername").value.trim(),
+        password: document.getElementById("adminPassword").value,
+        fullName: document.getElementById("adminFullName").value.trim(),
+        email: document.getElementById("adminEmail").value.trim(),
+        roleId: Number(document.getElementById("adminNewUserRole").value),
+        isActive: document.getElementById("adminUserStatus").value === "true"
+    };
+
+    if (!requestData.roleId) {
+        message.className = "text-danger small mb-3";
+        message.textContent = "Please select a role.";
+        return;
+    }
+
+    button.disabled = true;
+    button.textContent = "Creating...";
+
+    try {
+        const response = await fetch(
+            "http://127.0.0.1:5049/api/UserRoles/users",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                credentials: "include",
+                body: JSON.stringify(requestData)
+            }
+        );
+
+        const responseText = await response.text();
+
+        let result = {};
+
+        if (responseText) {
+            try {
+                result = JSON.parse(responseText);
+            } catch {
+                throw new Error(
+                    `Server returned invalid JSON. HTTP ${response.status}: ${responseText}`
+                );
+            }
+        }
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || `HTTP ${response.status}`
+            );
+        }
+
+        if (!result.success) {
+            throw new Error(
+                result.message || "Failed to create user."
+            );
+        }
+
+        if (!response.ok) {
+            throw new Error(
+                result.message || "Failed to create user."
+            );
+        }
+
+        alert("User created successfully!");
+
+        await go("admin-users");
+
+    } catch (error) {
+        console.error("Create user error:", error);
+
+        message.className = "text-danger small mb-3";
+        message.textContent = error.message;
+
+        button.disabled = false;
+        button.textContent = "Create";
+    }
+}
+
+async function adminApiGet(path) {
+    const response = await fetch(
+        `http://127.0.0.1:5049/api/UserRoles${path}`,
+        {
+            method: "GET",
+            credentials: "include"
+        }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+        throw new Error(
+            result.message || `HTTP ${response.status}`
+        );
+    }
+
+    return result.data || [];
 }
 
 function userDetails() {
@@ -1698,6 +3539,9 @@ function screenContent() {
 
     case "admin-users":
       return userManagement();
+    
+    case "admin-roles":
+    return roleManagement();
 
     case "admin-create-user":
       return createUser();
@@ -1726,6 +3570,10 @@ window.render = render;
 window.saveStudentProfile = saveStudentProfile;
 window.requestEmailChange = requestEmailChange;
 window.verifyEmailChange = verifyEmailChange;
+window.updateLecturerGrade = updateLecturerGrade;
+window.submitAdminUser = submitAdminUser;
+window.filterAdminUsers = filterAdminUsers;
+window.filterAdminRoleUsers = filterAdminRoleUsers;
 
 // ==========================================
 // 20. INITIALIZE APPLICATION

@@ -220,10 +220,227 @@ public class UserRolesController : ControllerBase
             }
         });
     }
+
+    // GET: api/UserRoles/users
+    [HttpGet("users")]
+    public async Task<IActionResult> GetUsers()
+    {
+        var users = await _context.Users
+            .AsNoTracking()
+            .OrderBy(u => u.user_id)
+            .Select(u => new
+            {
+                u.user_id,
+                u.username,
+                u.full_name,
+                u.email,
+                u.is_active,
+
+                roles = _context.UserRoles
+                    .Where(ur =>
+                        ur.user_id == u.user_id &&
+                        ur.removed_at == null)
+                    .Select(ur => ur.role.role_name)
+                    .ToList()
+            })
+            .ToListAsync();
+
+        return Ok(new
+        {
+            success = true,
+            count = users.Count,
+            data = users
+        });
+    }
+
+    // GET: api/UserRoles/roles
+    [HttpGet("roles")]
+    public async Task<IActionResult> GetRoles()
+    {
+        var roles = await _context.Roles
+            .AsNoTracking()
+            .OrderBy(r => r.role_id)
+            .Select(r => new
+            {
+                r.role_id,
+                r.role_name,
+                r.description
+            })
+            .ToListAsync();
+
+        return Ok(new
+        {
+            success = true,
+            count = roles.Count,
+            data = roles
+        });
+    }
+
+
+    // POST: api/UserRoles/users
+    [HttpPost("users")]
+    public async Task<IActionResult> CreateUser(
+        [FromBody] CreateAdminUserRequest request)
+    {
+        var adminIdValue = User.FindFirst(
+            ClaimTypes.NameIdentifier)?.Value;
+
+        if (!int.TryParse(adminIdValue, out var adminId))
+        {
+            return Unauthorized(new
+            {
+                success = false,
+                message = "Invalid administrator identity."
+            });
+        }
+
+        var username = request.Username.Trim();
+        var fullName = request.FullName.Trim();
+        var email = request.Email.Trim();
+
+        if (string.IsNullOrWhiteSpace(username) ||
+            string.IsNullOrWhiteSpace(fullName) ||
+            string.IsNullOrWhiteSpace(email))
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Username, full name and email are required."
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Password) ||
+            request.Password.Length < 8)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Password must contain at least 8 characters."
+            });
+        }
+
+        var duplicate = await _context.Users.AnyAsync(u =>
+            u.username == username || u.email == email);
+
+        if (duplicate)
+        {
+            return Conflict(new
+            {
+                success = false,
+                message = "Username or email already exists."
+            });
+        }
+
+        var role = await _context.Roles
+            .FirstOrDefaultAsync(r => r.role_id == request.RoleId);
+
+        if (role == null)
+        {
+            return NotFound(new
+            {
+                success = false,
+                message = "Role not found."
+            });
+        }
+
+        // Student must be created through Registrar.
+        if (role.role_name == "Student")
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Please create Student accounts through Registrar."
+            });
+        }
+
+        var now = DateTime.UtcNow;
+
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync();
+
+        try
+        {
+            var user = new User
+            {
+                username = username,
+                password_hash = BCrypt.Net.BCrypt.HashPassword(
+                    request.Password
+                ),
+                full_name = fullName,
+                email = email,
+                is_active = request.IsActive,
+                created_at = now,
+                updated_at = now
+            };
+
+            _context.Users.Add(user);
+            await _context.SaveChangesAsync();
+
+            var userRole = new UserRole
+            {
+                user_id = user.user_id,
+                role_id = role.role_id,
+                assigned_at = now,
+                assigned_by = adminId,
+                removed_at = null
+            };
+
+            _context.UserRoles.Add(userRole);
+            await _context.SaveChangesAsync();
+
+            await _auditLogService.LogAsync(
+                adminId,
+                "USER_CREATED",
+                $"User:{user.user_id}/Role:{role.role_name}",
+                "SUCCESS",
+                $"Administrator created user '{username}' with role '{role.role_name}'.",
+                HttpContext.Connection.RemoteIpAddress?.ToString()
+            );
+
+            await transaction.CommitAsync();
+
+            return Ok(new
+            {
+                success = true,
+                message = "User created successfully.",
+                data = new
+                {
+                    user_id = user.user_id,
+                    username = user.username,
+                    full_name = user.full_name,
+                    email = user.email,
+                    is_active = user.is_active,
+                    role_id = role.role_id,
+                    role_name = role.role_name
+                }
+            });
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+    }
+
 }
 
 public class AssignRoleRequest
 {
     public int UserId { get; set; }
     public int RoleId { get; set; }
+}
+
+public class CreateAdminUserRequest
+{
+    public string Username { get; set; } = string.Empty;
+
+    public string Password { get; set; } = string.Empty;
+
+    public string FullName { get; set; } = string.Empty;
+
+    public string Email { get; set; } = string.Empty;
+
+    public int RoleId { get; set; }
+
+    public bool IsActive { get; set; } = true;
 }

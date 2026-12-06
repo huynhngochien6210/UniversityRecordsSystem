@@ -80,6 +80,7 @@ public class GradesController : ControllerBase
 
                 student_id = g.enrollment.student.student_id,
                 student_code = g.enrollment.student.student_code,
+                full_name = g.enrollment.student.user.full_name,
 
                 course_id = g.enrollment.course.course_id,
                 course_code = g.enrollment.course.course_code,
