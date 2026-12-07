@@ -2768,30 +2768,126 @@ function renderAuditLogs(logs) {
 
 function accessControl() {
     return `
-        <div class="page-title">
-            Access Control
-        </div>
+        <div class="page-title">Access Control Configuration</div>
 
         <div class="card-clean p-3">
 
-            <div class="mb-3" style="max-width:350px">
-                <label class="form-label">Filter by Role</label>
+            <!-- Shared Role Filter -->
+            <div class="mb-4" style="max-width:380px">
+                <label class="form-label fw-bold">Role</label>
 
                 <select id="auditorRoleFilter"
                     class="form-select"
                     onchange="filterAuditorAccess()">
-                    <option value="">All Roles</option>
+
+                    <option value="Student">Student</option>
+                    <option value="Lecturer">Lecturer</option>
+                    <option value="Registrar">Registrar</option>
+                    <option value="Security Auditor">Security Auditor</option>
+                    <option value="System Administrator">System Administrator</option>
                 </select>
             </div>
 
+            <!-- Table 1: Permission Matrix -->
+            <h5 class="fw-bold mb-3">Role Permission Matrix</h5>
+
+            <div class="table-responsive mb-4">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Resource</th>
+                            <th>View</th>
+                            <th>Create</th>
+                            <th>Update</th>
+                        </tr>
+                    </thead>
+                    <tbody id="auditorPermissionMatrix">
+                    </tbody>
+                </table>
+            </div>
+
+            <hr>
+
+            <!-- Table 2: User Role Assignments -->
+            <h5 class="fw-bold mb-3 mt-4">User Role Assignments</h5>
+
             <div id="auditorAccessContent">
                 <div class="text-muted text-center py-4">
-                    Loading access control data...
+                    Loading user role assignments...
                 </div>
             </div>
 
         </div>
     `;
+}
+
+const auditorPermissionData = {
+    "Student": [
+        ["Own Profile", "Allow", "—", "Allow"],
+        ["Own Enrollment", "Allow", "—", "Deny"],
+        ["Own Grades", "Allow", "—", "Deny"],
+        ["Other Student Record", "Deny", "—", "Deny"],
+        ["Grades", "Deny", "—", "Deny"]
+    ],
+
+    "Lecturer": [
+        ["Assigned Courses", "Allow", "—", "Deny"],
+        ["Assigned Students", "Allow", "—", "Deny"],
+        ["Grades", "Allow", "—", "Allow"],
+        ["Other Courses", "Deny", "—", "Deny"]
+    ],
+
+    "Registrar": [
+        ["Student Records", "Allow", "Allow", "Allow"],
+        ["Enrollments", "Allow", "Allow", "Allow"],
+        ["Grades", "Allow", "—", "Deny"],
+        ["Course Records", "Allow", "—", "Deny"]
+    ],
+
+    "Security Auditor": [
+        ["Audit Logs", "Allow", "—", "—"],
+        ["Access Control", "Allow", "—", "—"],
+        ["User Records", "Deny", "—", "—"],
+        ["Academic Records", "Deny", "—", "—"]
+    ],
+
+    "System Administrator": [
+        ["User Management", "Allow", "Allow", "Allow"],
+        ["Role Management", "Allow", "Allow", "Allow"],
+        ["Role Assignments", "Allow", "Allow", "Allow"],
+        ["Audit Logs", "Deny", "—", "—"]
+    ]
+};
+
+function renderAuditorPermissionMatrix(roleName) {
+    const tbody = document.getElementById(
+        "auditorPermissionMatrix"
+    );
+
+    if (!tbody) return;
+
+    const permissions = auditorPermissionData[roleName] || [];
+
+    tbody.innerHTML = permissions.map(item => `
+        <tr>
+            <td>${esc(item[0])}</td>
+            <td>${renderPermissionStatus(item[1])}</td>
+            <td>${renderPermissionStatus(item[2])}</td>
+            <td>${renderPermissionStatus(item[3])}</td>
+        </tr>
+    `).join("");
+}
+
+function renderPermissionStatus(value) {
+    if (value === "Allow") {
+        return `<span class="text-success fw-semibold">Allow</span>`;
+    }
+
+    if (value === "Deny") {
+        return `<span class="text-danger fw-semibold">Deny</span>`;
+    }
+
+    return `<span class="text-muted">—</span>`;
 }
 
 let auditorAccessData = [];
@@ -2829,7 +2925,7 @@ async function loadAuditorAccessControl() {
         roleSelect.innerHTML =
             `<option value="">All Roles</option>` +
             (result.roles || []).map(role => `
-                <option value="${esc(role.role_id)}">
+                <option value="${esc(role.role_name)}">
                     ${esc(role.role_name)}
                 </option>
             `).join("");
@@ -2848,15 +2944,94 @@ async function loadAuditorAccessControl() {
 }
 
 function filterAuditorAccess() {
-    const roleId = document.getElementById(
-        "auditorRoleFilter"
-    ).value;
+    const select = document.getElementById("auditorRoleFilter");
 
-    const filtered = auditorAccessData.filter(item =>
-        !roleId || String(item.role_id) === roleId
+    if (!select) return;
+
+    const selectedRole = select.value;
+
+    // Filter permission matrix
+    renderAuditorPermissionMatrix(selectedRole);
+
+    // Filter user role assignments
+    const filteredUsers = auditorAccessData.filter(item =>
+        !selectedRole || item.role_name === selectedRole
     );
 
-    renderAuditorAccess(filtered);
+    renderAuditorAccess(filteredUsers);
+}
+
+function renderAuditorAssignments(assignments) {
+    const container = document.getElementById(
+        "auditorAccessContent"
+    );
+
+    if (!container) return;
+
+    if (assignments.length === 0) {
+        container.innerHTML = `
+            <div class="text-muted text-center py-4">
+                No users assigned to this role.
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Username</th>
+                        <th>Full Name</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Assigned At</th>
+                        <th>Assigned By</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    ${assignments.map(item => `
+                        <tr>
+                            <td>${esc(item.username)}</td>
+                            <td>${esc(item.full_name)}</td>
+                            <td>${esc(item.email)}</td>
+                            <td>${esc(item.role_name)}</td>
+
+                            <td>${esc(
+                                item.assigned_at
+                                    ? new Date(item.assigned_at).toLocaleString()
+                                    : ""
+                            )}</td>
+
+                            <td>${esc(item.assigned_by || "System")}</td>
+
+                            <td>
+                                <span class="badge ${
+                                    item.status === "Active" &&
+                                    item.user_is_active
+                                        ? "bg-success"
+                                        : "bg-secondary"
+                                }">
+                                    ${esc(
+                                        !item.user_is_active
+                                            ? "Inactive User"
+                                            : item.status
+                                    )}
+                                </span>
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="text-muted mt-2">
+            Total: ${assignments.length} user(s).
+        </div>
+    `;
 }
 
 function renderAuditorAccess(assignments) {
