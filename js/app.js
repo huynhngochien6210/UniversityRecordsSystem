@@ -295,6 +295,19 @@ async function go(screen) {
       return;
   }
 
+
+    // Registrar create enrollment screen
+    if (
+        state.role === "registrar" &&
+        screen === "registrar-create-enrollment"
+    ) {
+        state.screen = screen;
+        render();
+        await loadRegistrarEnrollmentForm();
+        return;
+    }
+
+
   // Admin internal screens
   if (
       state.role === "admin" &&
